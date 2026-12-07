@@ -149,3 +149,16 @@ body.has-hero-photo .hero-visual .hero-photo{opacity:1}
 .footer .footer-grid > div{min-width:0;overflow-wrap:anywhere}
 @media(max-width:780px){.footer .footer-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:500px){.footer .footer-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Let narrow cards shrink even when fallback fonts use wider glyphs. */
+@media(max-width:780px){
+  .blueprint-layout,.review-layout,.recovery-grid{grid-template-columns:minmax(0,1fr)}
+  .review-layout > *,.recovery-grid > *{min-width:0}
+}
+@media(max-width:570px){
+  .google-review-heading{flex-wrap:wrap}
+  .google-review-heading div{min-width:0;overflow-wrap:anywhere}
+  .google-review-heading .integration-pill{margin-left:0;white-space:normal;overflow-wrap:anywhere}
+  .review-owner-actions a{text-align:center;overflow-wrap:anywhere}
+  .recovery .device-art .drive,.recovery .device-glow{max-width:calc(100% - 48px)}
+}

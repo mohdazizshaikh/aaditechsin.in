@@ -52,7 +52,13 @@ def check_layout(page, viewport, route):
     sizes = page.evaluate(
         "() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]"
     )
-    assert sizes[0] <= sizes[1] + 1, (route, viewport, "horizontal overflow", sizes)
+    if sizes[0] > sizes[1] + 1:
+        overflowing = page.evaluate("""() => Array.from(document.querySelectorAll('body *'))
+            .map(el => ({name: el.id || el.getAttribute('class') || el.tagName,
+                         right: Math.round(el.getBoundingClientRect().right)}))
+            .filter(el => el.right > document.documentElement.clientWidth + 1)
+            .sort((a, b) => b.right - a.right).slice(0, 8)""")
+        raise AssertionError((route, viewport, "horizontal overflow", sizes, overflowing))
 
 
 def run():
@@ -128,6 +134,12 @@ def run():
                         "href", "https://aaditechs.in" + path
                     )
 
+        # Stress the mobile homepage as fonts and scrollbar widths vary by platform.
+        page.set_viewport_size({"width": 304, "height": 900})
+        browse("/")
+        check_layout(page, 304, "/")
+        expect(page.locator(".google-review-heading")).to_be_visible()
+
         page.set_viewport_size({"width": 390, "height": 844})
         browse("/")
         menu = page.get_by_role("button", name="Toggle menu")
@@ -142,7 +154,7 @@ def run():
         assert not writes, writes
         context.close()
         browser.close()
-    print("Browser smoke: 60 route/viewport checks, mobile menu, filters, chat and AV planner PASS; zero submissions")
+    print("Browser smoke: 60 route/viewport checks plus narrow homepage, mobile menu, filters, chat and AV planner PASS; zero submissions")
 
 
 if __name__ == "__main__":
