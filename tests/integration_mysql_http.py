@@ -64,6 +64,62 @@ def form(session: requests.Session, base: str, values: dict) -> requests.Respons
     return response
 
 
+def test_internal_lead_review(cursor, base, owner, partner, guest):
+    """Exercise the real owner page, not just its PHP helpers."""
+    url = base + '/portal/lead-intelligence.php'
+    cursor.execute(
+        "INSERT INTO leads(reference,full_name,email,service,message,status,consent_at,created_at,updated_at) "
+        "VALUES(%s,%s,%s,%s,%s,'new',UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP())",
+        ('LEAD-REVIEW-CI', 'CI Never Render Lead Name', 'private-lead-ci@example.invalid',
+         'data-recovery', 'CI Never Render Lead Message'),
+    )
+    lead_id = int(cursor.lastrowid)
+    cursor.execute('SELECT COUNT(*) FROM notification_outbox')
+    initial_outbox = cursor.fetchone()[0]
+
+    def get_fields(action):
+        r = owner.get(url, timeout=5)
+        assert r.status_code == 200 and 'no-store' in r.headers.get('Cache-Control', '')
+        assert 'CI Never Render Lead' not in r.text and 'private-lead-ci@example.invalid' not in r.text
+        page = BeautifulSoup(r.text, 'html.parser')
+        for button in page.select(f'button[name=action][value={action}]'):
+            form = button.find_parent('form')
+            fields = {e['name']: e.get('value', '') for e in form.select('input[name]')}
+            if action == 'close' or fields.get('lead_id') == str(lead_id):
+                return {**fields, 'action': action, 'confirmed': 'yes'}
+        raise AssertionError(f'Missing form: {action}')
+
+    def submit(fields, expected):
+        r = owner.post(url, data=fields, timeout=5, allow_redirects=False)
+        assert r.status_code == 303 and r.headers.get('Location') == '/portal/lead-intelligence.php', (fields.get('action'), r.status_code, r.headers.get('Location'), r.text[:100])
+        page = owner.get(url, timeout=5)
+        assert expected in page.text and 'No customer message sent.' in page.text
+
+    qualify = get_fields('qualify')
+    for session in (guest, partner):
+        assert session.get(url, timeout=5).status_code == 404
+        assert session.post(url, data=qualify, timeout=5).status_code == 404
+    assert owner.post(url, data={**qualify, 'csrf': 'invalid'}, timeout=5).status_code == 403
+    assert owner.post(url, data=qualify, timeout=5).status_code == 404, 'Paused growth accepted qualification'
+    cursor.execute('UPDATE growth_control SET paused=0 WHERE id=1')
+    submit({**qualify, 'updated_at': '2000-01-01 00:00:00'}, 'Inquiry changed or service unmapped.')
+    submit(qualify, 'Qualification recorded.')
+    cursor.execute('SELECT status FROM leads WHERE id=%s', (lead_id,))
+    assert cursor.fetchone() == ('qualified',)
+
+    reminder = {**get_fields('reminder'), 'reason': 'scope'}
+    submit(reminder, 'Internal review reminder created.')
+    submit(reminder, 'An open reminder already exists.')
+    dispose = {**get_fields('close'), 'decision': 'reviewed'}
+    submit(dispose, 'Reminder disposition recorded.')
+    submit(dispose, 'Reminder changed; review again.')
+    submit(reminder, 'This exact reminder already exists in history.')
+    cursor.execute('SELECT COUNT(*) FROM notification_outbox')
+    assert cursor.fetchone()[0] == initial_outbox, 'Internal review unexpectedly queued a notification'
+    cursor.execute('UPDATE growth_control SET paused=1 WHERE id=1')
+    print('Synthetic lead-review HTTP: owner-only, valid CSRF, privacy, qualification, reminders, replay and no notification PASS')
+
+
 def require_status(cursor: pymysql.cursors.Cursor, job_id: int, expected: str) -> None:
     cursor.execute('SELECT status FROM jobs WHERE id=%s', (job_id,))
     got = cursor.fetchone()[0]
@@ -141,7 +197,7 @@ def run() -> None:
   'retention_days' => 30,
   'rate_limit_salt' => 'CI_ONLY_RANDOM_SALT_NOT_PRODUCTION_32_BYTES_LONG',
   'database' => ['enabled'=>true, 'host'=>%s, 'port'=>%s, 'name'=>%s, 'username'=>%s, 'password'=>%s],
-  'leads' => ['enabled'=>true],
+  'leads' => ['enabled'=>true, 'response_queue_enabled'=>true, 'response_target_hours'=>24, 'intelligence_enabled'=>true],
   'growth' => ['enabled'=>true, 'telegram'=>['enabled'=>false]],
   'intelligence_dashboard' => ['enabled'=>true,'csv_enabled'=>true], 'discovery'=>['enabled'=>true,'followups_enabled'=>true], 'communications'=>['enabled'=>true],
   'analytics' => ['enabled'=>true, 'salt'=>'CI_ONLY_ANALYTICS_SALT_SYNTHETIC_32_BYTES'],
@@ -215,7 +271,7 @@ def run() -> None:
                 cursor.execute('SELECT COUNT(*) FROM growth_analytics_events')
                 assert cursor.fetchone()[0]==3
                 report=subprocess.run(['php',str(ROOT/'secure-setup/maintenance/growth-owner.php'),'--today'],cwd=str(ROOT),text=True,capture_output=True,timeout=10)
-                assert report.returncode==0 and 'Consented page views: 2' in report.stdout and 'Estimated tab sessions (not people): 1' in report.stdout
+                assert report.returncode==0 and 'Consented page views: 2' in report.stdout and 'Estimated tab sessions (not people): 1' in report.stdout, (report.returncode, report.stdout, report.stderr)
                 print('V9.2 synthetic analytics HTTP consent, quotas, reports and retention: PASS')
                 payload = {
                     'fullName': 'CI Synthetic Alice', 'email': 'alice-ci@example.invalid',
@@ -385,6 +441,7 @@ class PHPMailer {
                 assert 'Your assigned jobs' in partner_login.text and case_code in partner_login.text, 'Partner cannot view assigned case'
                 assert '/portal/intelligence.php' not in partner_login.text and partner.get(base + '/portal/intelligence.php', timeout=5).status_code == 404, 'Partner intelligence access'
                 assert partner.get(base + '/portal/intelligence-export.php', timeout=5).status_code == 404, 'Partner export access'
+                test_internal_lead_review(cursor, base, owner, partner, public)
                 other = requests.Session()
                 other.verify = False
                 other_login = form(other, base, {'action':'login', 'email':'partner2-ci@example.invalid','password':PARTNER_PASSWORD})

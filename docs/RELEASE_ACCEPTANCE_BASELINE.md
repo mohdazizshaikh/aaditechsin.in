@@ -35,3 +35,5 @@ V10.8F update: R01 still open; V10.8E disposable DB passed, offline preflight fl
 
 
 27 November follow-up: both validation jobs passed on [PR merge run 45920763895](https://github.com/mohdazizshaikh/aaditechsin.in/actions/runs/45920763895), candidate 588bfba; artifact job skipped, inventory empty. Same-repo PR exact-tree package trigger corrected, current head pending. R01 evidence remains exact-commit/checkout specific; R02 review and merge remain open (no reviews submitted); R03 actual staging remains open.
+
+December 8 IST staging update: see [evidence and remaining checks](STAGING_RUN_2026-12-08.md). The owner excluded the R04/R05 database/private-media restore rehearsal from this round; neither gate is verified. R03 staging isolation and the core of R06–R08 have hosted evidence. The responsive fix and browser release gate are local changes until the exact updated branch is pushed and validated. No production release or provider enablement.

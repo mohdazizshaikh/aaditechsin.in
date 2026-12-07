@@ -7,6 +7,20 @@ on:
 permissions:
   contents: read
 jobs:
+  browser-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install isolated browser test runtime
+        run: |
+          python3 -m venv .browser-ci
+          .browser-ci/bin/python -m pip install --disable-pip-version-check playwright==1.65.3
+          .browser-ci/bin/python -m playwright install --with-deps chromium
+      - name: Run public-site browser checks without application writes
+        run: .browser-ci/bin/python tests/browser_smoke.py
   offline-checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -220,7 +234,7 @@ jobs:
        github.event.pull_request.base.ref == 'main' &&
        github.event.pull_request.head.ref == 'development/v108f-release-readiness' &&
        github.event.pull_request.head.repo.full_name == github.repository)
-    needs: [offline-checks, disposable-mariadb-integration]
+    needs: [offline-checks, browser-smoke, disposable-mariadb-integration]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
