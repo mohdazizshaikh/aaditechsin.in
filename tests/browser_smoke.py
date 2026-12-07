@@ -61,6 +61,57 @@ def check_layout(page, viewport, route):
         raise AssertionError((route, viewport, "horizontal overflow", sizes, overflowing))
 
 
+def check_home_enquiry(browser, origin):
+    # The request is fulfilled in the browser, never sent to a PHP/server endpoint.
+    context = browser.new_context(viewport={"width": 390, "height": 844}, service_workers="block")
+    config = (WEB / "assets/site-config.js").read_text(encoding="utf-8")
+    assert config.count("leadSubmission: false") == 1
+    mock_config = config.replace("leadSubmission: false", "leadSubmission: true")
+    received, errors = [], []
+
+    def intercept(route):
+        req = route.request
+        if req.url == origin + "/assets/site-config.js":
+            route.fulfill(content_type="application/javascript", body=mock_config)
+        elif req.url == origin + "/api/lead.php" and req.method == "POST":
+            received.append(req.post_data_json)
+            if len(received) == 1:
+                route.fulfill(status=503, json={"error": "Synthetic unavailable"})
+            else:
+                route.fulfill(status=201, json={"ok": True, "reference": "ATL-CI-ONLY"})
+        elif req.url.startswith(origin + "/") and req.method in ("GET", "HEAD"):
+            route.continue_()
+        else:
+            route.abort()
+
+    context.route("**/*", intercept)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(origin + "/", wait_until="load")
+    form = page.locator("#contactForm")
+    expect(page.locator(".demo-banner")).to_be_hidden()
+    expect(form.get_by_role("link", name="privacy notice")).to_have_attribute("href", "/privacy/")
+    form.locator("#fullName").fill("Synthetic Contact Test")
+    form.locator("#email").fill("homepage-test@example.invalid")
+    form.locator("#service").select_option(label="Data Recovery")
+    form.locator("#message").fill("Synthetic enquiry to validate the website form.")
+    submit = form.get_by_role("button", name="Send Inquiry")
+    submit.click()
+    assert not received, "Enquiry accepted without consent"
+    form.get_by_role("checkbox").check()
+    submit.click()
+    status = form.get_by_role("status")
+    expect(status).to_contain_text("We could not submit")
+    expect(form.locator("#email")).to_have_value("homepage-test@example.invalid")
+    submit.click()
+    expect(status).to_contain_text("ATL-CI-ONLY")
+    expect(form.locator("#email")).to_have_value("")
+    assert len(received) == 2 and received[0] == received[1]
+    assert received[0]["contactConsent"] == "yes" and received[0]["service"] == "Data Recovery"
+    assert not errors, errors
+    context.close()
+
+
 def run():
     with website() as origin, sync_playwright() as playwright:
         options = {"headless": True}
@@ -91,6 +142,13 @@ def run():
 
         browse("/")
         assert page.locator(".av-feature-grid a").count() == 3
+        home = page.locator("#contactForm")
+        home.locator("#fullName").fill("Synthetic Demo Test")
+        home.locator("#email").fill("static-test@example.invalid")
+        home.locator("#service").select_option(label="Data Recovery")
+        home.locator("#message").fill("Synthetic demo only.")
+        home.get_by_role("button", name="Preview Inquiry Submission").click()
+        expect(home.get_by_role("status")).to_contain_text("NOT sent or saved")
         page.get_by_role("button", name="Audio Visual & Collaboration").click()
         expect(page.locator("#services .service-card:visible")).to_have_count(4)
         page.get_by_role("button", name="All services").click()
@@ -153,8 +211,9 @@ def run():
         assert not page_errors, page_errors
         assert not writes, writes
         context.close()
+        check_home_enquiry(browser, origin)
         browser.close()
-    print("Browser smoke: 60 route/viewport checks plus narrow homepage, mobile menu, filters, chat and AV planner PASS; zero submissions")
+    print("Browser smoke: 60 route/viewport checks plus narrow homepage, mobile menu, filters, chat, AV planner and home enquiry PASS; zero network submissions")
 
 
 if __name__ == "__main__":

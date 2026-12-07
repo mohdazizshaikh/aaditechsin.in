@@ -72,7 +72,8 @@
   const form = document.getElementById('contactForm');
   if (form && feature.leadSubmission === true && cfg.leadEndpoint) {
     const submit = form.querySelector('[type=submit]');
-    if (submit) submit.textContent = 'Send Inquiry ↗';
+    if (!submit) return;
+    submit.textContent = 'Send Inquiry ↗';
     const note = form.querySelector('.form-note');
     if (note) note.textContent = 'Your inquiry is sent securely to Aaditechs. Do not include passwords or confidential files.';
     const agreement = document.createElement('label'); agreement.className = 'lead-consent';
@@ -82,6 +83,8 @@
     const honeypot = document.createElement('input');
     honeypot.type = 'text'; honeypot.name = 'company_website'; honeypot.tabIndex = -1; honeypot.autocomplete = 'off'; honeypot.setAttribute('aria-hidden', 'true');
     honeypot.hidden = true; form.append(honeypot);
+    const banner = document.querySelector('.demo-banner');
+    if (banner) banner.hidden = true;
     form.addEventListener('submit', async event => {
       event.preventDefault(); if (!form.reportValidity()) return;
       const message = document.getElementById('formMessage');
